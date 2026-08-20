@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#fdfcfa" />
+    <meta
+      name="description"
+      content="Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere. Runs entirely in your browser; nothing is uploaded."
+    />
+    <!--
+      connect-src carries the five citation registries because the identifier
+      check (OFF by default) resolves DOIs, PMIDs and arXiv ids against them.
+      script-src and connect-src must BOTH carry feedback.benrichardson.dev, or
+      the widget loads and then every submission fails silently with nothing but
+      a console violation the user never sees.
+      blob: is in worker-src for the module worker, and in connect-src because
+      pdf.js fetches its own character maps as same-origin assets.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://feedback.benrichardson.dev; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.crossref.org https://api.datacite.org https://api.openalex.org https://eutils.ncbi.nlm.nih.gov https://api.semanticscholar.org https://cloudflareinsights.com https://feedback.benrichardson.dev; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
+    <meta property="og:title" content="quotewitness" />
+    <meta
+      property="og:description"
+      content="Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://quotewitness.benrichardson.dev/" />
+    <meta property="og:image" content="https://quotewitness.benrichardson.dev/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="quotewitness" />
+    <meta
+      name="twitter:description"
+      content="Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere."
+    />
+    <meta name="twitter:image" content="https://quotewitness.benrichardson.dev/og.png" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="quotewitness" />
+    <title>quotewitness — check your quotations against your own sources</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "quotewitness",
+        "description": "Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere.",
+        "url": "https://quotewitness.benrichardson.dev/",
+        "image": "https://quotewitness.benrichardson.dev/og.png",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Web browser",
+        "browserRequirements": "Requires JavaScript",
+        "author": { "@type": "Person", "name": "Ben Richardson", "url": "https://benrichardson.dev" },
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+      }
+    </script>
+    <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "ba2bab2193ba42c1bea3d6714fcd0e28"}'></script>
+    <script defer src="https://feedback.benrichardson.dev/w.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

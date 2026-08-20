@@ -1,0 +1,15 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+coverage
+.vscode
+.idea
+.env
+.env.local
+.claude/
+
+# Copied verbatim out of node_modules by scripts/copy-cmaps.mjs at prebuild.
+# 1.6 MB of vendor character maps; generated, never authored.
+public/cmaps/
