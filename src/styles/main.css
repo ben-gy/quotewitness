@@ -22,15 +22,31 @@
   --text-primary: #1a1a18;
   --text-secondary: #4a4a44;
   --text-tertiary: #6b6b63;
+  /* CONTENT TEXT MUST NOT USE --text-muted. Measured against every surface it
+     is painted on it reaches 2.84:1 on white and 2.45:1 on --accent-wash —
+     roughly 60% of the 4.5:1 that WCAG AA asks for at these sizes. It survives
+     for two things the ratio does not apply to: the disabled primary button
+     (SC 1.4.3 exempts an inactive component) and the glossary term's dotted
+     underline, which is a border rather than text. Everything that used to be
+     muted and readable — .ctx-side, .blurb, .result-index, .drop-formats,
+     .log-time — is --text-tertiary, which measures 5.37 / 5.24 / 4.93 / 4.64
+     on --bg-panel / --bg-base / --bg-surface / --accent-wash and so passes on
+     all four without introducing a new colour. */
   --text-muted: #9a9a90;
 
   --accent: #3d4f8a;
   --accent-hover: #2e3d6f;
   --accent-wash: #eceef6;
 
-  --good: #2f8f4e;
+  /* The verdict colours are painted as small bold labels ON their own washes,
+     which is the demanding case rather than the easy one. At the shipped
+     #2f8f4e / #a9700c they measured 3.57:1 and 3.73:1 against --good-wash and
+     --warn-wash — the tool's headline output failing AA. Darkened until both
+     clear 4.5:1 on their wash AND on white (5.05 / 5.76 and 4.98 / 5.59); the
+     hue is unchanged, so the semantic triple still reads as green/amber/red. */
+  --good: #25743e;
   --good-wash: #e4f4e8;
-  --warn: #a9700c;
+  --warn: #8e5e09;
   --warn-wash: #fbf1da;
   --bad: #b32828;
   --bad-wash: #fbe6e6;
@@ -63,6 +79,14 @@
    test sails straight through it and reports success. This one line makes the
    attribute authoritative everywhere. */
 [hidden] { display: none !important; }
+
+/* Present to assistive technology, absent from the page. Not `display: none`,
+   which would take it out of the accessibility tree and silence the one live
+   region this page has. */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
 
 * { box-sizing: border-box; }
 
@@ -104,10 +128,14 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .header-nav { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
 
 /* ── buttons ────────────────────────────────────────────────────────────── */
-.ghost-button, .primary-button, .sample-button {
+/* 44px, not 38px. The header nav (How it works / Privacy / About / Log) is a
+   row of real touch targets on a phone, and it measured 38px high at a 375px
+   viewport — under the 44px minimum, on the four controls that lead to the
+   threat model. */
+.ghost-button, .primary-button, .sample-button, .drop-choose {
   font: inherit; font-size: 0.85rem; border-radius: var(--radius-sm); cursor: pointer;
   transition: background var(--transition), border-color var(--transition), color var(--transition);
-  min-height: 38px; padding: 0 var(--space-md);
+  min-height: 44px; padding: 0 var(--space-md);
 }
 .ghost-button { background: transparent; border: 1px solid transparent; color: var(--text-secondary); }
 .ghost-button:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -153,7 +181,9 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
   transition: border-color var(--transition), background var(--transition);
   min-height: 170px;
 }
-.drop:hover, .drop:focus-visible { border-color: var(--accent); background: var(--accent-wash); }
+/* :focus-within, not :focus-visible — the zone itself is no longer focusable;
+   the button inside it is. */
+.drop:hover, .drop:focus-within { border-color: var(--accent); background: var(--accent-wash); }
 .drop.over { border-color: var(--accent); background: var(--accent-wash); border-style: solid; }
 .drop-step {
   position: absolute; top: var(--space-md); right: var(--space-md);
@@ -162,8 +192,15 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 }
 .drop h2 { margin: 0 0 var(--space-xs); font-size: 1rem; letter-spacing: -0.01em; }
 .drop-hint { margin: 0; font-size: 0.85rem; color: var(--text-secondary); }
-.drop-formats { margin: var(--space-xs) 0 0; font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono); }
+.drop-formats { margin: var(--space-xs) 0 0; font-size: 0.75rem; color: var(--text-tertiary); font-family: var(--font-mono); }
 kbd { font-family: var(--font-mono); font-size: 0.8em; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 3px; padding: 0 4px; }
+
+/* The real control inside each zone. The card around it stays clickable, but
+   this is what takes focus, what a screen reader announces, and what keyboard
+   activation reaches. */
+.drop-pick { display: flex; gap: var(--space-sm); flex-wrap: wrap; margin: var(--space-md) 0 0; }
+.drop-choose { background: var(--bg-panel); border: 1px solid var(--border-default); color: var(--accent); }
+.drop-choose:hover { background: var(--accent-wash); border-color: var(--accent); }
 
 .file-list { list-style: none; margin: var(--space-md) 0 0; padding: 0; font-size: 0.8rem; max-height: 9rem; overflow-y: auto; }
 .file-list li { padding: 2px 0; color: var(--text-secondary); overflow-wrap: anywhere; }
@@ -211,6 +248,7 @@ table.preflight td.note { color: var(--text-secondary); line-height: 1.5; }
 .tune label { display: block; font-size: 0.82rem; font-weight: 540; margin-bottom: var(--space-sm); }
 .tune input[type='range'] { width: min(20rem, 100%); accent-color: var(--accent); vertical-align: middle; }
 .tune output { font-variant-numeric: tabular-nums; font-size: 0.85rem; margin-left: var(--space-sm); color: var(--text-secondary); }
+.tune-status { font-size: 0.78rem; margin-left: var(--space-md); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 .tune p { margin: var(--space-sm) 0 0; font-size: 0.78rem; line-height: 1.55; }
 
 .results-list { display: flex; flex-direction: column; gap: var(--space-lg); }
@@ -232,25 +270,32 @@ table.preflight td.note { color: var(--text-secondary); line-height: 1.5; }
 .v-not-checked { background: var(--bg-surface); color: var(--text-tertiary); }
 .chip { font-size: 0.7rem; padding: 2px 7px; border-radius: 4px; background: var(--bg-surface); color: var(--text-tertiary); }
 .chip-warn { background: var(--warn-wash); color: var(--warn); }
-.result-index { margin-left: auto; font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.result-index { margin-left: auto; font-size: 0.75rem; color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 
-.quoted { margin: 0 0 var(--space-md); padding: 0 0 0 var(--space-lg); border-left: 2px solid var(--border-default); font-family: var(--font-serif); font-size: 1.02rem; line-height: 1.55; color: var(--text-primary); }
-.result-where { margin: 0 0 var(--space-md); font-size: 0.8rem; color: var(--text-tertiary); }
+/* overflow-wrap on everything that renders a filename or verbatim source text.
+   A 62-character academic download name — Smith_et_al_2019_The_Origins_of_….pdf
+   — is one unbreakable token: measured at a 375px viewport it painted 441px
+   wide inside a 347px card and gave the whole DOCUMENT a horizontal scrollbar
+   (scrollWidth 472 vs clientWidth 375), so every result card had to be panned
+   sideways. .file-list li, table.preflight td.file and .log-text already had
+   the guard; these did not. */
+.quoted { margin: 0 0 var(--space-md); padding: 0 0 0 var(--space-lg); border-left: 2px solid var(--border-default); font-family: var(--font-serif); font-size: 1.02rem; line-height: 1.55; color: var(--text-primary); overflow-wrap: anywhere; }
+.result-where { margin: 0 0 var(--space-md); font-size: 0.8rem; color: var(--text-tertiary); overflow-wrap: anywhere; }
 .pinpoint { margin: 0 0 var(--space-md); font-size: 0.85rem; color: var(--warn); font-weight: 520; }
 
-.context { font-family: var(--font-serif); font-size: 0.92rem; line-height: 1.6; color: var(--text-secondary); background: var(--bg-surface); padding: var(--space-md) var(--space-lg); border-radius: var(--radius-md); }
+.context { font-family: var(--font-serif); font-size: 0.92rem; line-height: 1.6; color: var(--text-secondary); background: var(--bg-surface); padding: var(--space-md) var(--space-lg); border-radius: var(--radius-md); overflow-wrap: anywhere; }
 .context mark { background: var(--good-wash); box-shadow: inset 0 -2px 0 var(--good); color: var(--text-primary); padding: 0 1px; }
-.ctx-side { color: var(--text-muted); }
+.ctx-side { color: var(--text-tertiary); }
 
-.diff { margin-top: var(--space-md); font-size: 0.88rem; line-height: 1.7; font-family: var(--font-serif); }
+.diff { margin-top: var(--space-md); font-size: 0.88rem; line-height: 1.7; font-family: var(--font-serif); overflow-wrap: anywhere; }
 .diff ins { background: var(--good-wash); text-decoration: none; box-shadow: inset 0 -2px 0 var(--good); }
 .diff del { background: var(--bad-wash); box-shadow: inset 0 -2px 0 var(--bad); }
 .d-ortho { background: var(--warn-wash); box-shadow: inset 0 -2px 0 var(--warn); }
 
 .result details { margin-top: var(--space-sm); font-size: 0.8rem; }
 .result summary { cursor: pointer; color: var(--accent); }
-.searched { margin: var(--space-sm) 0 0; padding-left: var(--space-xl); color: var(--text-tertiary); }
-.blurb { margin: var(--space-md) 0 0; font-size: 0.78rem; color: var(--text-muted); }
+.searched { margin: var(--space-sm) 0 0; padding-left: var(--space-xl); color: var(--text-tertiary); overflow-wrap: anywhere; }
+.blurb { margin: var(--space-md) 0 0; font-size: 0.78rem; color: var(--text-tertiary); }
 
 /* ── modals ─────────────────────────────────────────────────────────────── */
 .modal { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: var(--space-lg); }
@@ -284,11 +329,11 @@ table.preflight td.note { color: var(--text-secondary); line-height: 1.5; }
 .drawer-actions { display: flex; align-items: center; gap: var(--space-xs); }
 .drawer-list { list-style: none; margin: 0; padding: var(--space-lg) var(--space-xl); overflow-y: auto; flex: 1; font-size: 0.78rem; font-family: var(--font-mono); }
 .log-line { display: grid; grid-template-columns: auto auto 1fr; gap: var(--space-sm); padding: 3px 0; line-height: 1.45; }
-.log-time { color: var(--text-muted); }
+.log-time { color: var(--text-tertiary); }
 .log-good .log-mark { color: var(--good); }
 .log-warn .log-mark { color: var(--warn); }
 .log-bad .log-mark { color: var(--bad); }
-.log-info .log-mark { color: var(--text-muted); }
+.log-info .log-mark { color: var(--text-tertiary); }
 .log-text { color: var(--text-secondary); overflow-wrap: anywhere; }
 .drawer-foot { margin: 0; padding: var(--space-md) var(--space-xl) var(--space-xl); font-size: 0.72rem; color: var(--text-tertiary); border-top: 1px solid var(--border-subtle); }
 

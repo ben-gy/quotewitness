@@ -7,7 +7,7 @@
   "description": "Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere.",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node scripts/copy-cmaps.mjs",
+    "prebuild": "node scripts/copy-cmaps.mjs && node scripts/copy-standard-fonts.mjs",
     "build": "tsc && vite build && node scripts/gate.mjs",
     "preview": "vite preview --port 5199",
     "test": "vitest run",

@@ -62,11 +62,12 @@ for (const file of walk(join(ROOT, 'src'))) {
 }
 
 // ── 2. No persistent storage ─────────────────────────────────────────────────
-// The privacy modal says "nothing is written to disk" and names the service
-// worker's precache as the one exception. workbox-expiration would quietly pull
-// IndexedDB into the bundle and falsify that line, which is why there is no
-// runtimeCaching. pdf.js is excluded: it probes for these APIs in feature tests
-// it never reaches here, and it is not first-party code.
+// The privacy modal says none of YOUR text is written to disk, and names the
+// service worker's precache as the one thing that is. workbox-expiration would
+// quietly pull IndexedDB into the bundle and falsify that line, which is why
+// there is no runtimeCaching. pdf.js is excluded: it probes for these APIs in
+// feature tests it never reaches here, and it is not first-party code — which
+// is why the modal claims this check covers the code I wrote, and no more.
 const firstPartyStorage = distJs.filter((f) => !/pdf\.worker[.\-]/.test(f) && !/pdf\.min|pdfjs/.test(f));
 for (const file of firstPartyStorage) {
   const text = readFileSync(file, 'utf8');
@@ -79,7 +80,7 @@ for (const file of firstPartyStorage) {
 
 // ── 3. Nothing is uploaded ───────────────────────────────────────────────────
 // The single most important claim on the page. The only permitted network
-// egress is the five citation registries, and the only thing they are ever sent
+// egress is the four citation registries, and the only thing they are ever sent
 // is an identifier in a GET URL.
 //
 // XMLHttpRequest is NOT in this list, though pdf.js contains it: that is its
@@ -135,9 +136,22 @@ for (const required of [
   'https://api.datacite.org',
   'https://api.openalex.org',
   'https://eutils.ncbi.nlm.nih.gov',
-  'https://api.semanticscholar.org',
 ]) {
   if (!csp.includes(required)) fail(`CSP is missing ${required}`);
+}
+// And connect-src carries NOTHING ELSE. A registry granted here but never
+// called still gets named in the privacy modal's list of who sees the user's
+// citations — a claim about their exposure that is not true — and one sat in
+// this file for a day doing exactly that. The privacy modal enumerates these
+// hosts by hand, so the closed check has to live somewhere.
+const ANALYTICS_AND_FEEDBACK = ['https://cloudflareinsights.com', 'https://static.cloudflareinsights.com', 'https://feedback.benrichardson.dev'];
+const connectSrc = csp.match(/connect-src\s([^;]+)/)?.[1] ?? '';
+const resolverSource = readFileSync(join(ROOT, 'src', 'core', 'identifiers.ts'), 'utf8');
+for (const host of connectSrc.match(/https:\/\/[a-z0-9.-]+/g) ?? []) {
+  if (ANALYTICS_AND_FEEDBACK.includes(host)) continue;
+  if (!resolverSource.includes(`${host}/`)) {
+    fail(`connect-src grants ${host}, but no resolver in src/core/identifiers.ts ever calls it — the privacy modal would be naming a host that never receives anything`);
+  }
 }
 if (!/script-src[^;]*feedback\.benrichardson\.dev/.test(csp)) fail('CSP script-src is missing the feedback origin');
 if (!/connect-src[^;]*feedback\.benrichardson\.dev/.test(csp)) fail('CSP connect-src is missing the feedback origin');

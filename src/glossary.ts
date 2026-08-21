@@ -31,12 +31,16 @@ export const GLOSSARY: Record<string, string> = {
     'A difference of spelling only — organise against organize, Smith against Smyth. It is a house-style difference, not a misquotation, and it is labelled separately for that reason.',
 };
 
+const TIP_ID = 'glossary-tip';
+
 let tooltip: HTMLElement | null = null;
+let describedLink: HTMLElement | null = null;
 
 function ensureTooltip(): HTMLElement {
   if (tooltip) return tooltip;
   tooltip = document.createElement('div');
   tooltip.className = 'glossary-tip';
+  tooltip.id = TIP_ID;
   tooltip.hidden = true;
   tooltip.setAttribute('role', 'tooltip');
   document.body.appendChild(tooltip);
@@ -45,6 +49,35 @@ function ensureTooltip(): HTMLElement {
 
 function hide(): void {
   if (tooltip) tooltip.hidden = true;
+  // The description has to come off the term as well as the tip going away:
+  // a stale aria-describedby leaves a screen reader reading last term's
+  // definition after the tooltip has visually gone.
+  describedLink?.removeAttribute('aria-describedby');
+  describedLink = null;
+}
+
+function show(link: HTMLElement): void {
+  const tip = ensureTooltip();
+  const key = link.dataset.term ?? link.textContent?.trim() ?? '';
+  const definition = GLOSSARY[key.toLowerCase()] ?? GLOSSARY[key];
+  if (!definition) return;
+  tip.textContent = definition;
+  tip.hidden = false;
+  describedLink?.removeAttribute('aria-describedby');
+  link.setAttribute('aria-describedby', TIP_ID);
+  describedLink = link;
+  const box = link.getBoundingClientRect();
+  const width = Math.min(320, window.innerWidth - 24);
+  tip.style.width = `${width}px`;
+  const left = Math.max(12, Math.min(box.left, window.innerWidth - width - 12));
+  tip.style.left = `${left}px`;
+  // Flip above the term when there is no room beneath it.
+  const below = box.bottom + 8;
+  if (below + tip.offsetHeight > window.innerHeight - 12) {
+    tip.style.top = `${Math.max(12, box.top - tip.offsetHeight - 8)}px`;
+  } else {
+    tip.style.top = `${below}px`;
+  }
 }
 
 export function initGlossary(): void {
@@ -58,27 +91,32 @@ export function initGlossary(): void {
       return;
     }
     event.preventDefault();
-    const term = link.dataset.term ?? link.textContent?.trim() ?? '';
-    const definition = GLOSSARY[term.toLowerCase()] ?? GLOSSARY[term];
-    if (!definition) return;
-    tip.textContent = definition;
-    tip.hidden = false;
-    const box = link.getBoundingClientRect();
-    const width = Math.min(320, window.innerWidth - 24);
-    tip.style.width = `${width}px`;
-    const left = Math.max(12, Math.min(box.left, window.innerWidth - width - 12));
-    tip.style.left = `${left}px`;
-    // Flip above the term when there is no room beneath it.
-    const below = box.bottom + 8;
-    if (below + tip.offsetHeight > window.innerHeight - 12) {
-      tip.style.top = `${Math.max(12, box.top - tip.offsetHeight - 8)}px`;
-    } else {
-      tip.style.top = `${below}px`;
-    }
+    show(link);
   });
 
+  /*
+   * Keyboard activation, which pointerdown does not cover.
+   *
+   * A <span role="button"> gets no activation behaviour from the browser at
+   * all — unlike a real <button> it does not even synthesise a click — so
+   * before this handler existed, a term that announced itself as a button did
+   * nothing on Enter, and Space fell through to scrolling the page. `keydown`
+   * rather than `click` deliberately: adding a click listener beside the
+   * pointerdown one would fire both on a real tap.
+   */
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') hide();
+    if (event.key === 'Escape') {
+      hide();
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const target = event.target as HTMLElement | null;
+    if (!target || typeof target.closest !== 'function') return;
+    const link = target.closest<HTMLElement>('.glossary-link');
+    if (!link) return;
+    event.preventDefault();
+    if (link === describedLink && !tip.hidden) hide();
+    else show(link);
   });
   window.addEventListener('resize', hide);
   window.addEventListener('scroll', hide, true);

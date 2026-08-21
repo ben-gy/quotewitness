@@ -17,7 +17,7 @@
  * whether words appear in files. It does not know why they differ.
  */
 
-import type { MatchClass } from './types.ts';
+import type { ExtractedSource, IdentifierVerdict, MatchClass } from './types.ts';
 
 export const TAGLINE =
   'Check every quotation in your draft against the source files on your own disk.';
@@ -61,6 +61,46 @@ export const UNSEARCHABLE_NOTE =
 export const IMAGE_PAGE_NOTE = (sheet: number): string =>
   `Page ${sheet} has no text layer. If your quotation is on that page, I would not find it.`;
 
+export const IMAGE_PAGES_NOTE = (sheets: number[]): string =>
+  sheets.length === 1
+    ? IMAGE_PAGE_NOTE(sheets[0])
+    : `Pages ${sheets.slice(0, 6).join(', ')}${
+        sheets.length > 6 ? '…' : ''
+      } have no text layer. If your quotation is on one of them, I would not find it.`;
+
+/**
+ * Everything the preflight can say about one file, in plain text.
+ *
+ * This exists because the screen and the exported report used to assemble it
+ * separately, and the report's version quietly said less: it dropped the
+ * per-page "no text layer" warning, so a 200-sheet PDF with eight scanned
+ * sheets read, in the artefact that gets forwarded, as though every page had
+ * been searched — and it described a file that would not open at all as a scan
+ * needing OCR, which sends the reader to the wrong remedy. One builder, so the
+ * two cannot drift again. The caller escapes these strings; they are prose,
+ * not markup, and `source.error` is a message from a parser about somebody
+ * else's file.
+ */
+export function sourceNoteLines(source: ExtractedSource): string[] {
+  // Order matters, and it is the same order the screen uses: the real reason a
+  // file could not be read outranks the generic one.
+  if (source.error) return [source.error];
+  if (source.unsearchable) return [UNSEARCHABLE_NOTE];
+
+  const lines: string[] = [];
+  if (source.pageNote) lines.push(source.pageNote);
+  const imagePages = source.pages.filter((p) => p.imageOnly).map((p) => p.sheet);
+  if (imagePages.length > 0) lines.push(IMAGE_PAGES_NOTE(imagePages));
+  if (source.runningLinesDropped > 0) {
+    lines.push(
+      `${source.runningLinesDropped} repeating running-head or footer line${
+        source.runningLinesDropped === 1 ? '' : 's'
+      } removed before matching.`,
+    );
+  }
+  return lines;
+}
+
 export const SHEET_ONLY_NOTE =
   'This file gives no printed page numbers, so I can only tell you the sheet number. I cannot tell you whether your pinpoint is right.';
 
@@ -72,6 +112,49 @@ export const ORTHOGRAPHIC_NOTE =
 
 export const IDENTIFIER_NOTE =
   'I checked that this identifier resolves to a work with this title, author and year. I did not check whether the work says what you say it says.';
+
+/**
+ * Printed above the identifier table, on screen and in the report.
+ *
+ * It used to open "I checked that each identifier resolves…", which is a claim
+ * that the check ran. When a registry cannot be reached the check did not run,
+ * and the artefact was asserting otherwise while showing a red verdict.
+ */
+export const IDENTIFIER_TABLE_CAVEAT =
+  'Where I could reach a registry, I checked that the identifier resolves to a work with this title, author and year. I did not check whether the work says what you say it says.';
+
+/**
+ * What each identifier verdict is called, on screen and in the report.
+ *
+ * The raw enum member used to be printed. Two of them read as accusations when
+ * they are not: "unresolvable" is a statement about the registries' answer, and
+ * "not-checked" means no registry answered at all. Naming them in sentences
+ * keeps the difference visible in an artefact read a long way from here.
+ */
+export const IDENTIFIER_VERDICT_LABELS: Record<IdentifierVerdict, string> = {
+  match: 'Resolves',
+  'title-mismatch': 'Title differs',
+  'year-mismatch': 'Year differs',
+  'author-mismatch': 'Author differs',
+  unresolvable: 'No registry has it',
+  'rate-limited': 'Registry asked me to slow down',
+  'not-checked': 'Not checked',
+};
+
+/** The verdicts that are not a finding about the identifier, only about my reach. */
+export const IDENTIFIER_INCONCLUSIVE: IdentifierVerdict[] = ['not-checked', 'rate-limited'];
+
+export const IDENTIFIER_UNREACHABLE_NOTE =
+  'I could not reach the registry, so I have not checked this one. That is a fact about the network between me and them, not about your identifier.';
+
+export const IDENTIFIER_RATE_LIMITED_NOTE =
+  'The registry asked me to slow down before it answered, so I have not checked this one.';
+
+/** Printed above the identifier table when some of them were never checked. */
+export const IDENTIFIER_UNREACHABLE_CAVEAT = (count: number): string =>
+  count === 1
+    ? 'One identifier below was never checked: I could not reach a registry for it. Read that row as a gap in this run, not as a finding.'
+    : `${count} identifiers below were never checked: I could not reach a registry for them. Read those rows as gaps in this run, not as findings.`;
 
 export const HEADLINE_NOTE =
   'I do not produce a score, and I cannot tell you whether a quotation is honest — only whether these words are in these files.';
@@ -146,9 +229,13 @@ hand to a vendor. They never leave this tab.</p>
   numbering all happen on your machine.</li>
   <li><strong>Both artefacts.</strong> The CSV and the HTML report are assembled here and handed to
   you as a download.</li>
-  <li><strong>Nothing is written to disk.</strong> No IndexedDB, no Origin Private File System, no
-  saved copy of your text. A build check refuses to publish the site if those APIs appear anywhere in
-  the shipped code, so this stays true rather than merely being intended.</li>
+  <li><strong>None of your text is written to disk.</strong> No IndexedDB, no Origin Private File
+  System, no saved copy of your draft, your sources or your results — not one byte of them is written
+  anywhere. A build check refuses to publish the site if those APIs appear in the code I wrote, so
+  this stays true rather than merely being intended.</li>
+  <li><strong>The one thing written to disk is this app itself.</strong> About 2.5 MB of the page's
+  own code and icons are stored by its service worker, which is what lets it open with the network
+  off. That cache holds the tool, never your files.</li>
   <li><strong>It works offline.</strong> Install it, pull the network cable, and it still works. That
   is the strongest form of the promise: a page that is not talking to anything cannot be sending
   anything.</li>
@@ -157,7 +244,7 @@ hand to a vendor. They never leave this tab.</p>
 <h3>Not protected</h3>
 <ul>
   <li><strong>If you switch on “Check identifiers online”</strong> — off by default — the DOIs, PMIDs
-  and arXiv ids <em>from your draft</em> are sent to five public registries. Those registries learn
+  and arXiv ids <em>from your draft</em> are sent to four public registries. Those registries learn
   which papers you are citing, and see your browser's address. Nothing else is sent: not the
   quotations, not the draft, not one byte of a source file.</li>
   <li><strong>Loading this page.</strong> GitHub Pages serves the files and sees your IP address, as
@@ -178,8 +265,9 @@ hand to a vendor. They never leave this tab.</p>
   <li>Feedback you choose to send is sent to feedback.benrichardson.dev. Nothing is sent unless you
   open the feedback form and press Send; your files and data never are.</li>
   <li><span class="mono">api.crossref.org</span>, <span class="mono">api.datacite.org</span>,
-  <span class="mono">api.openalex.org</span>, <span class="mono">eutils.ncbi.nlm.nih.gov</span> and
-  <span class="mono">api.semanticscholar.org</span> — and only when you turn the identifier check on.</li>
+  <span class="mono">api.openalex.org</span> and <span class="mono">eutils.ncbi.nlm.nih.gov</span> —
+  and only when you turn the identifier check on. Those four are the whole registry list; no fifth
+  one is in the page's content policy, so it could not reach one even if the code asked.</li>
 </ul>`;
 
 export const ABOUT = `

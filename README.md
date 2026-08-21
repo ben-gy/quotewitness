@@ -135,16 +135,21 @@ that is where the quotations mostly live.
 - Every file you drop in. Read with the browser's file reader, parsed in the page. No upload, in any
   mode, at any point. There is no server behind this page to upload to.
 - Every quotation, every result, and both artefacts — assembled locally and handed to you as a Blob.
-- Nothing written to disk: no IndexedDB, no Origin Private File System, no localStorage of content. A
-  build gate refuses to publish if those APIs appear in the shipped code.
+- None of your text written to disk: no IndexedDB, no Origin Private File System, no localStorage of
+  content. A build gate refuses to publish if those APIs appear in first-party code (the pdf.js
+  chunks are excluded — they feature-detect storage APIs they never reach here).
+- The one thing written to disk is the app itself: about 2.5 MB of bundle, icons and bundled samples
+  precached by the service worker, which is what makes the offline claim below true. That cache holds
+  the tool, never your files.
 - It works fully offline once installed.
 
 **Not protected**
 - With **Check identifiers online** switched on (off by default), the DOIs, PMIDs and arXiv ids *from
-  your draft* go to `api.crossref.org`, `api.datacite.org`, `api.openalex.org`,
-  `eutils.ncbi.nlm.nih.gov` and `api.semanticscholar.org`. Those registries learn which papers you
+  your draft* go to four public registries: `api.crossref.org`, `api.datacite.org`,
+  `api.openalex.org` and `eutils.ncbi.nlm.nih.gov`. Those registries learn which papers you
   cite. Nothing else is sent — not the quotations, not the draft, not one byte of a source file.
-  Requests are serialised at three per second.
+  Requests are serialised at three per second. A registry that cannot be reached is reported as
+  *not checked*, never as a finding about the identifier.
 - Loading the page: GitHub Pages serves the bundle and sees your IP, as any website does.
 - The limits of extraction. A quotation genuinely present in a source can be misreported if the text
   came out of the file mangled. Every guard is in place and tested; this is the honest residual risk,
@@ -163,7 +168,11 @@ that is where the quotations mostly live.
   born-digital, professionally typeset academic and government PDFs plus two Internet Archive scans.
   Coverage on messier files should be assumed lower.
 - **CJK tokenisation.** Each ideograph, kana and Hangul syllable is its own token, which yields
-  character 5-grams through the same code path. No CJK document was available to test it against.
+  character 5-grams through the same code path. The arithmetic is now covered by regression tests —
+  it shipped with a typed array sized at one token per two characters, which silently corrupted every
+  passage past its seventeenth character and reported verbatim Chinese quotations as NOT FOUND — but
+  segmentation *quality* is still unmeasured: no real CJK document was available to test against, and
+  a per-character 5-gram is a cruder unit than a word 5-gram.
 - **Mobile throughput.** Text extraction measured 3.5 ms/page on desktop Node; assume several times
   that on a phone.
 

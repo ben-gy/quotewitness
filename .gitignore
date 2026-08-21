@@ -13,3 +13,7 @@ coverage
 # Copied verbatim out of node_modules by scripts/copy-cmaps.mjs at prebuild.
 # 1.6 MB of vendor character maps; generated, never authored.
 public/cmaps/
+
+# Likewise, by scripts/copy-standard-fonts.mjs: 780 KB of pdf.js standard-14
+# font programs, plus the two licence files that travel with them.
+public/standard_fonts/

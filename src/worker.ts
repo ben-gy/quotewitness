@@ -47,7 +47,15 @@ self.onmessage = async (event: MessageEvent<ToWorker>) => {
         return;
       case 'analyse': {
         const corpus = buildCorpus(message.sources);
-        post({ type: 'indexed', tokens: corpus.totalTokens, sources: corpus.entries.length });
+        // Files that failed to open are kept in the corpus so they can be
+        // disclosed and can trigger the abstention, but nothing of them was
+        // indexed — counting them here would report a file as searched when it
+        // never was.
+        post({
+          type: 'indexed',
+          tokens: corpus.totalTokens,
+          sources: corpus.entries.filter((e) => !e.source.error).length,
+        });
         const options = message.options ?? DEFAULT_MATCH_OPTIONS;
         const results: QuoteResult[] = [];
         for (let i = 0; i < message.quotes.length; i++) {

@@ -26,8 +26,10 @@
  *
  * 2. EVERY CJK IDEOGRAPH, KANA AND HANGUL SYLLABLE IS ITS OWN TOKEN, so the
  *    same word-5-gram code path yields character 5-grams for scripts that do
- *    not put spaces between words. UNMEASURED — no CJK document was available
- *    during the build, and the README says so.
+ *    not put spaces between words. No CJK document was available during the
+ *    build, so the QUALITY of that segmentation is still unmeasured; its
+ *    ARITHMETIC is not, because one token per character is what the array
+ *    sizing in tokenise() has to survive — see the note there.
  */
 
 /** Characters that continue a word without appearing in the token. */
@@ -97,12 +99,37 @@ export function tokenText(text: string, tokens: Tokens, index: number): string {
 }
 
 export function tokenise(text: string): Tokens {
-  // One token per two characters is a generous ceiling for any real prose and
-  // avoids growing three arrays during the scan.
-  const cap = Math.max(16, (text.length >> 1) + 8);
-  const starts = new Int32Array(cap);
-  const ends = new Int32Array(cap);
+  // One token per two characters is a generous opening guess for spaced prose,
+  // and it is not a ceiling at all: isStandalone() below emits one token per
+  // CHARACTER, so a CJK passage reaches text.length tokens. Hence the growth
+  // path.
+  //
+  // The arrays used to be fixed at the half-length guess with no growth, and a
+  // write past the end of a typed array is a silent no-op, so from the
+  // seventeenth character of any spaceless-script passage onwards every token
+  // read back with start/end `undefined` and hashed to the bare FNV offset
+  // basis. That made verbatim CJK quotations come back NOT FOUND — this tool's
+  // accusation that a passage was fabricated — and gave the ones that did match
+  // invented word-level edits, with each edit rendering the whole quotation as
+  // its inserted word. Never size these without a growth path; the invariant
+  // that matters is n <= starts.length at every write.
+  let cap = Math.max(16, (text.length >> 1) + 8);
+  let starts = new Int32Array(cap);
+  let ends = new Int32Array(cap);
   let n = 0;
+
+  const room = (): void => {
+    if (n < cap) return;
+    // A token is at least one character, so n <= text.length and text.length + 8
+    // is a true ceiling; doubling keeps the copying amortised for prose.
+    cap = Math.min(text.length + 8, cap * 2);
+    const nextStarts = new Int32Array(cap);
+    nextStarts.set(starts);
+    starts = nextStarts;
+    const nextEnds = new Int32Array(cap);
+    nextEnds.set(ends);
+    ends = nextEnds;
+  };
 
   let i = 0;
   while (i < text.length) {
@@ -110,6 +137,7 @@ export function tokenise(text: string): Tokens {
     const width = cp > 0xffff ? 2 : 1;
 
     if (isStandalone(cp)) {
+      room();
       starts[n] = i;
       ends[n] = i + width;
       n++;
@@ -145,6 +173,7 @@ export function tokenise(text: string): Tokens {
       }
       break;
     }
+    room();
     starts[n] = start;
     ends[n] = end;
     n++;

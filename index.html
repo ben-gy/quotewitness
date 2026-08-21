@@ -10,8 +10,11 @@
       content="Check every quotation in your draft against the source files on your own disk — which are exact, which were altered, which cite the wrong page, and which appear nowhere. Runs entirely in your browser; nothing is uploaded."
     />
     <!--
-      connect-src carries the five citation registries because the identifier
+      connect-src carries the four citation registries because the identifier
       check (OFF by default) resolves DOIs, PMIDs and arXiv ids against them.
+      There is no fifth: a host granted here but never contacted still appears
+      in the privacy modal's list of who sees your citations, which is a claim
+      about the user's exposure that is not true.
       script-src and connect-src must BOTH carry feedback.benrichardson.dev, or
       the widget loads and then every submission fails silently with nothing but
       a console violation the user never sees.
@@ -20,7 +23,7 @@
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://feedback.benrichardson.dev; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.crossref.org https://api.datacite.org https://api.openalex.org https://eutils.ncbi.nlm.nih.gov https://api.semanticscholar.org https://cloudflareinsights.com https://feedback.benrichardson.dev; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
+      content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://feedback.benrichardson.dev; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' blob: data: https://api.crossref.org https://api.datacite.org https://api.openalex.org https://eutils.ncbi.nlm.nih.gov https://cloudflareinsights.com https://feedback.benrichardson.dev; worker-src 'self' blob:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"
     />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
     <meta property="og:title" content="quotewitness" />

@@ -53,7 +53,13 @@ export class EventLog {
           </div>
         </div>
         <ol class="drawer-list" aria-live="polite"></ol>
-        <p class="drawer-foot">Every line is a count, a stage or a filename. No part of your draft or your sources appears here, or anywhere else outside this tab.</p>
+        <!-- This used to end "…or anywhere else outside this tab", which the
+             line directly above it disproves whenever the identifier check is
+             on: those DOIs are literal substrings of the draft and they do
+             leave the tab. A trust-first tool printing a sentence its own log
+             contradicts is worse than printing nothing, so the clause is now
+             scoped to what it can actually assert. -->
+        <p class="drawer-foot">Every line is a count, a stage or a filename — no part of your draft or your sources is quoted here. Nothing on this page is uploaded, except the identifiers you explicitly ask it to check.</p>
       </aside>`;
     mount.appendChild(this.root);
     this.list = this.root.querySelector('.drawer-list') as HTMLElement;
@@ -72,6 +78,23 @@ export class EventLog {
       }
     });
 
+    // Keyboard activation of the in-drawer controls, which pointerdown does not
+    // cover: a real <button> dispatches only `click` on Enter/Space, and adding
+    // a click listener beside the pointerdown one above would fire both on a
+    // real tap — closing the drawer and immediately reopening it. Same shape as
+    // the close-button handler in modal.ts.
+    this.root.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const target = event.target as HTMLElement;
+      if (target.closest('[data-copy]')) {
+        event.preventDefault();
+        void this.copy();
+      } else if (target.closest('[data-close]')) {
+        event.preventDefault();
+        this.close();
+      }
+    });
+
     document.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && !this.root.hidden) {
         event.preventDefault();
@@ -79,8 +102,12 @@ export class EventLog {
       }
     });
 
-    toggle.addEventListener('pointerdown', (event) => {
-      event.preventDefault();
+    // `click`, not `pointerdown`. Keyboard activation of a button dispatches
+    // only `click`, so a pointerdown-only toggle was completely unreachable
+    // without a pointing device — the button took focus, advertised
+    // aria-expanded, and did nothing. One event family per control: a real tap
+    // produces exactly one click, and so does Enter or Space.
+    toggle.addEventListener('click', () => {
       if (this.root.hidden) this.open();
       else this.close();
     });

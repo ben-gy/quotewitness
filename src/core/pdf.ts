@@ -42,6 +42,32 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
  */
 const MIN_PAGE_CHARS = 100;
 
+/**
+ * A page holding less than this share of the document's typical page is ALSO
+ * treated as carrying no text, however far above the absolute floor it sits.
+ *
+ * WHY A RELATIVE FLOOR IS NEEDED AS WELL AS AN ABSOLUTE ONE. A scanned sheet is
+ * rarely blank: it carries a Bates number, a library stamp, an "EXHIBIT A"
+ * label, or a repository footer. Measured on a six-page mixed PDF — three
+ * born-digital sheets and three scans each stamped with a 123-character JSTOR
+ * footer — the absolute floor of 100 does not fire on 123, so the scans were
+ * recorded as ordinary text pages, no warning was shown anywhere, and a
+ * quotation physically printed on sheet 4 came back NOT FOUND with no hedge.
+ * That is the accusation this tool exists not to make. 123 against a document
+ * whose real pages hold ~1,880 characters is 6.5% of typical, so the relative
+ * floor catches it while leaving a genuinely sparse part-opener or a short last
+ * page of a chapter alone.
+ */
+const LOW_PAGE_SHARE = 0.2;
+
+/** The count below which a sheet is not credible as a searched page. */
+function lowTextFloor(counts: number[]): number {
+  if (counts.length === 0) return MIN_PAGE_CHARS;
+  const sorted = [...counts].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)];
+  return Math.max(MIN_PAGE_CHARS, Math.round(median * LOW_PAGE_SHARE));
+}
+
 /** A source whose median page is below the page floor cannot be searched at all. */
 function decideUnsearchable(pages: SourcePage[]): boolean {
   if (pages.length === 0) return true;
@@ -71,10 +97,24 @@ export async function extractPdf(
     // checked against it would come back NOT FOUND.
     cMapUrl: `${import.meta.env.BASE_URL}cmaps/`,
     cMapPacked: true,
-    // Nothing is ever rendered to a canvas, so the font machinery is pure cost.
-    // Verified during the build that extracted strings are byte-identical with
-    // and without the standard font data — only the unused ascent/descent
-    // metrics change — which is why 800 KB of standard fonts is not shipped.
+    // The standard-14 font programs, for PDFs that name Helvetica or Times
+    // without embedding them.
+    //
+    // THIS WAS ORIGINALLY OMITTED ON PURPOSE and the omission was wrong. The
+    // reasoning was that nothing is rendered to a canvas, and that extracted
+    // strings measured byte-identical with and without the font data — which is
+    // still true on the bundled sample. What it missed is that leaving it out
+    // makes pdf.js log "UnknownErrorException: Ensure that the
+    // `standardFontDataUrl` API parameter is provided" once per non-embedded
+    // font — measured at six over the bundled sample, and zero with this set —
+    // and each of those is a font that FAILED to load. This tool derives its word separators from
+    // `item.width` (see layout.ts), and that width comes out of the font
+    // program, so a failed font load is a geometry failure waiting to happen,
+    // not a cosmetic warning. 780 KB, served like the cmaps and, like them,
+    // deliberately kept out of the service-worker precache (see vite.config.ts).
+    standardFontDataUrl: `${import.meta.env.BASE_URL}standard_fonts/`,
+    // Still true: no canvas, so no @font-face need ever be installed. This
+    // switches off building browser font faces, NOT loading the font data.
     disableFontFace: true,
   });
 
@@ -105,8 +145,6 @@ export async function readDocument(
   const total = doc.numPages;
   const rawPages: Line[][] = [];
   const bandCandidates: FolioCandidate[][] = [];
-  const charCounts: number[] = [];
-  const imageOnly: boolean[] = [];
 
   {
     for (let n = 1; n <= total; n++) {
@@ -117,11 +155,9 @@ export async function readDocument(
       const content = await page.getTextContent();
 
       const items: PositionedItem[] = [];
-      let chars = 0;
       for (const raw of content.items) {
         const item = raw as { str?: string; transform?: number[]; width?: number; height?: number };
         if (typeof item.str !== 'string' || !item.transform) continue;
-        chars += item.str.length;
         const m = pdfjs.Util.transform(viewport.transform, item.transform);
         items.push({
           str: item.str,
@@ -132,17 +168,10 @@ export async function readDocument(
         });
       }
 
-      charCounts.push(chars);
       // The folio is harvested from the RAW items, before running heads are
       // stripped — the folio usually IS part of the running head.
       bandCandidates.push(candidatesForPage(items, height, width));
       rawPages.push(pageLines(items, width));
-
-      if (chars === 0) {
-        imageOnly.push(await pageHasImage(page));
-      } else {
-        imageOnly.push(false);
-      }
 
       // Without this, memory grows across a long book: the page proxy holds its
       // operator list and font cache until told to let go.
@@ -153,6 +182,33 @@ export async function readDocument(
 
   const stripped = stripRunningLines(rawPages);
   const { text, pageStarts } = joinPages(stripped.pages);
+
+  // COUNTED OFF THE ASSEMBLED TEXT, NOT OFF THE RAW ITEMS. The earlier version
+  // summed `item.str.length` over the pdf.js items, which counts the zero-height
+  // spacers dropPhantoms throws away — on a real arXiv paper 34% of items — and
+  // so overstates what was actually searched. It also counted running heads that
+  // are about to be stripped out: a wholly scanned book whose only text was one
+  // repeating 123-character stamp scored 123 characters a page, was declared
+  // searchable, and then had every one of those stamps removed as furniture,
+  // leaving a "searchable" source containing literally zero characters and
+  // returning NOT FOUND for every quotation in it. This number is now the number
+  // of characters a quotation could actually be found in.
+  const charCounts = stripped.pages.map((lines) => lines.reduce((n, line) => n + line.text.length, 0));
+
+  // Only pages that yielded (almost) no text are probed for an image. The probe
+  // is getOperatorList, which is heavy on a text page — but a page below the
+  // floor has a nearly empty content stream by construction, so this never runs
+  // over a page of prose. The gate used to be `chars === 0`, which meant a
+  // single stamped character on a scan was enough to record the sheet as fully
+  // searched.
+  const floor = lowTextFloor(charCounts);
+  const imageOnly: boolean[] = new Array<boolean>(total).fill(false);
+  for (let n = 1; n <= total; n++) {
+    if ((charCounts[n - 1] ?? 0) >= floor) continue;
+    const page = await doc.getPage(n);
+    imageOnly[n - 1] = await pageHasImage(page);
+    page.cleanup();
+  }
 
   const labels = await safeLabels(doc);
   const believable = labelsUsable(labels);
@@ -243,11 +299,11 @@ async function safeLabels(doc: pdfjs.PDFDocumentProxy): Promise<string[] | null>
   }
 }
 
-/** Does a page with no text actually paint an image? */
+/** Does a page with (almost) no text actually paint an image? */
 async function pageHasImage(page: pdfjs.PDFPageProxy): Promise<boolean> {
   try {
     // getOperatorList is heavy, which is why it only ever runs on a page that
-    // already yielded zero characters.
+    // already fell below the low-text floor.
     const ops = await page.getOperatorList();
     const paint = new Set<number>([
       pdfjs.OPS.paintImageXObject,

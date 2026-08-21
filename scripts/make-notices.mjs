@@ -31,8 +31,15 @@ const NOTICE_FILES = ['NOTICE', 'NOTICE.md', 'NOTICE.txt'];
 
 /**
  * Third-party material that reaches dist/ without appearing in a source map:
- * the pdf.js worker is emitted as a standalone asset, and the character maps are
- * copied verbatim by scripts/copy-cmaps.mjs.
+ * the pdf.js worker is emitted as a standalone asset, and the character maps and
+ * standard-14 font programs are copied verbatim by scripts/copy-cmaps.mjs and
+ * scripts/copy-standard-fonts.mjs.
+ *
+ * The fonts need their own entry rather than riding on the pdfjs-dist licence
+ * above: the Liberation faces are OFL-1.1 and the Foxit faces carry a separate
+ * grant, and pdf.js ships both texts as files inside `standard_fonts/` precisely
+ * because Apache-2.0 does not cover them. `licenceFiles` are read off disk with
+ * everything else — never retyped.
  */
 const EXTRA_ASSETS = [
   {
@@ -41,6 +48,17 @@ const EXTRA_ASSETS = [
       'dist/assets/pdf.worker.min-*.mjs is the pdfjs-dist legacy worker, emitted verbatim as a build asset, ' +
       'and dist/cmaps/ is a verbatim copy of pdfjs-dist/cmaps. Both are covered by the pdfjs-dist licence ' +
       'reproduced above.',
+  },
+  {
+    name: 'pdfjs-dist (standard-14 font programs)',
+    note:
+      'dist/standard_fonts/ is a verbatim copy of pdfjs-dist/standard_fonts, served so that pdf.js can ' +
+      'resolve the metrics of a font a PDF names but does not embed. It holds the Foxit base-14 substitutes ' +
+      'and the Liberation faces, whose licences pdf.js ships alongside them and which are reproduced below. ' +
+      'Those two licence files are copied into dist/standard_fonts/ as well, so they travel with the fonts.',
+    licenceFiles: ['LICENSE_FOXIT', 'LICENSE_LIBERATION'].map((f) =>
+      join(MODULES, 'pdfjs-dist', 'standard_fonts', f),
+    ),
   },
 ];
 
@@ -130,7 +148,17 @@ for (const p of packages) {
   if (p.licenceText) sections.push(`\`\`\`\n${p.licenceText}\n\`\`\`\n`);
   else sections.push(`_This package ships no licence file; the SPDX identifier above is the one declared in its \`package.json\`._\n`);
 }
-for (const asset of EXTRA_ASSETS) sections.push(`## ${asset.name}\n\n${asset.note}\n`);
+for (const asset of EXTRA_ASSETS) {
+  sections.push(`## ${asset.name}\n\n${asset.note}\n`);
+  for (const file of asset.licenceFiles ?? []) {
+    if (!existsSync(file)) {
+      process.stderr.write(`notices: ${file} is missing — run npm install first\n`);
+      process.exit(1);
+    }
+    // Copied, never composed — same rule as every package licence above.
+    sections.push(`### ${file.split('/').pop()}\n\n\`\`\`\n${readFileSync(file, 'utf8').trimEnd()}\n\`\`\`\n`);
+  }
+}
 
 const markdown = `# Third-party notices\n\n${INTRO}\n---\n\n${sections.join('\n')}`;
 writeFileSync(join(ROOT, 'THIRD-PARTY-NOTICES.md'), markdown, 'utf8');

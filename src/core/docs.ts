@@ -117,9 +117,38 @@ export function extractEpub(id: number, name: string, data: ArrayBuffer): Extrac
   };
 }
 
+/**
+ * Rejoin a word the typesetter broke across a line, in a source that is already
+ * plain text.
+ *
+ * THE PDF PATH HAS ALWAYS DONE THIS AND THE TEXT PATH DID NOT, which was a
+ * measured false accusation. A user whose sources are `pdftotext book.pdf`
+ * output, an OCR dump or a Project Gutenberg text has "these elabo-\nrately
+ * constructed forms" in the file. Normalisation folds that newline to a space,
+ * so the tokeniser — which only treats a hyphen as an intra-word joiner when a
+ * word character follows it immediately — yields `elabo` and `rately`. Measured
+ * through the real pipeline: an 18-word verbatim quotation against a source with
+ * two broken words came back "Substantially altered" with four word edits, and a
+ * 13-word quotation against a narrow-column text with four breaks came back a
+ * flat NOT FOUND, because two edits per break destroy every clean 5-gram anchor.
+ * Both are the tool calling a correctly transcribed quotation a misquotation.
+ *
+ * The rule is copied exactly from the PDF path in layout.ts: the hyphen is KEPT
+ * and the break closed with no separator, and only when the next line starts
+ * LOWER CASE — a hyphen before a capital is far more often a dash or a compound
+ * proper noun ("a Franco-\nGerman treaty"), so that break stays a break. Keeping
+ * the hyphen means the reader still sees the real characters, and the tokeniser
+ * treats "elabo-rately" and "elaborately" as the same word either way.
+ */
+function rejoinBrokenWords(text: string): string {
+  return text.replace(/([\p{L}])-[ \t]*\n[ \t]*(\p{Ll})/gu, '$1-$2');
+}
+
 export function extractText(id: number, name: string, raw: string, bytes: number): ExtractedSource {
   const isMarkup = /^\s*<(?:!doctype|html|\?xml)/i.test(raw) || /<\/(?:p|div|body)\s*>/i.test(raw);
-  const text = isMarkup ? markupToText(raw) : raw.replace(/\r\n?/g, '\n');
+  // Markup gets the repair too: a .html source is very often a pdftotext dump
+  // wrapped in <pre>, whose hard line breaks survive markupToText intact.
+  const text = rejoinBrokenWords(isMarkup ? markupToText(raw) : raw.replace(/\r\n?/g, '\n'));
   return {
     id,
     name,

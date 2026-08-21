@@ -38,6 +38,14 @@ export default defineConfig({
         // `zip` and `md` are here for the demo sample. A tool that claims to
         // work offline and whose only zero-friction entry point 404s when
         // offline is not offline.
+        //
+        // DO NOT ADD `ttf` OR `pfb` HERE. public/standard_fonts/ is 780 KB of
+        // pdf.js standard-14 font programs (.pfb and .ttf), fetched only when a
+        // PDF names a standard font without embedding it. Neither extension is
+        // in this list, so they are already excluded and a globIgnores entry for
+        // them would be a no-op — this comment is the guard instead. Adding
+        // either extension would silently near-double the install size for a
+        // fallback path, the same reason cmaps/ is ignored below.
         globPatterns: ['**/*.{js,css,html,svg,png,ico,txt,xml,json,zip,md,mjs}'],
         globIgnores: [
           '**/*.map',

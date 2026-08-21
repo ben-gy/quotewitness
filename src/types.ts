@@ -83,6 +83,14 @@ export interface Pinpoint {
   raw: string;
   kind: 'page' | 'paragraph' | 'section';
   value: number;
+  /**
+   * The last locator of a cited range, when one was given: `pp. 411-412` is
+   * value 411, end 412. A quotation that spans a page break is cited as a range
+   * by every style guide there is, so reading the range as its first page alone
+   * called a correctly cited quotation wrong whenever the match landed on any
+   * page of the range but the first.
+   */
+  end?: number;
   /** True when the locator was written in roman numerals. */
   roman: boolean;
 }
@@ -126,8 +134,25 @@ export interface QuoteResult {
   pinpointMismatch: boolean;
   /** Why this quotation was not checked, when it was not. */
   skipped: string | null;
-  /** Every source searched, for the NOT FOUND escape hatch. */
-  searched: { name: string; chars: number; unsearchable: boolean }[];
+  /**
+   * Set on a NOT FOUND when some pages of an otherwise-readable source have no
+   * text layer: the search really did run, but it was blind to those pages, and
+   * the verdict has to say so where the verdict is made rather than only in the
+   * preflight table above it.
+   */
+  blindPages: string | null;
+  /**
+   * Every source searched, for the NOT FOUND escape hatch.
+   *
+   * `error` is what separates the two ways a file can be unsearchable, and the
+   * distinction is load-bearing rather than cosmetic. A file with no text layer
+   * is a scan, and the useful advice is "run it through OCR". A file that never
+   * opened at all — password-protected, truncated, not really a PDF — is a
+   * different problem, and telling its owner to OCR it sends them off to fix
+   * something that is not broken. Both used to render as "no text layer, not
+   * searched", which was simply untrue of the second.
+   */
+  searched: { name: string; chars: number; unsearchable: boolean; error?: string }[];
 }
 
 export interface Identifier {

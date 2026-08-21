@@ -12,7 +12,25 @@
  * their quotation is right.
  */
 
-import { CLASS_BLURBS, CLASS_LABELS, EXACTNESS_CAVEAT, HEADLINE_NOTE, IMAGE_PAGE_NOTE, NOT_FOUND_CAVEAT, ORTHOGRAPHIC_NOTE, PREFLIGHT_HEADING, SHEET_ONLY_NOTE, TAGLINE, TRUST_BANNER, UNSEARCHABLE_NOTE } from './content.ts';
+import {
+  CLASS_BLURBS,
+  CLASS_LABELS,
+  EXACTNESS_CAVEAT,
+  HEADLINE_NOTE,
+  IDENTIFIER_INCONCLUSIVE,
+  IDENTIFIER_RATE_LIMITED_NOTE,
+  IDENTIFIER_TABLE_CAVEAT,
+  IDENTIFIER_UNREACHABLE_CAVEAT,
+  IDENTIFIER_UNREACHABLE_NOTE,
+  IDENTIFIER_VERDICT_LABELS,
+  NOT_FOUND_CAVEAT,
+  ORTHOGRAPHIC_NOTE,
+  PREFLIGHT_HEADING,
+  SHEET_ONLY_NOTE,
+  TAGLINE,
+  TRUST_BANNER,
+  sourceNoteLines,
+} from './content.ts';
 import { term } from './glossary.ts';
 import type { DraftQuote, ExtractedSource, IdentifierResult, QuoteResult } from './types.ts';
 
@@ -29,6 +47,79 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+/* ── intake rules ──────────────────────────────────────────────────────────
+ *
+ * Every rule about what this tool will accept lives here rather than in
+ * main.ts, for one reason: main.ts touches the DOM at module scope, so the
+ * unit suite (`environment: 'node'`, no DOM) cannot import it. Stating the
+ * rules in a file that IS importable is what lets tests/regress-d.test.ts hold
+ * them still.
+ */
+
+export const DRAFT_EXT = /\.(md|markdown|txt|text|docx)$/i;
+export const SOURCE_EXT = /\.(pdf|docx|epub|txt|text|md|markdown|html|htm)$/i;
+export const ARCHIVE_EXT = /\.zip$/i;
+
+export function isDraftName(name: string): boolean {
+  return DRAFT_EXT.test(name);
+}
+
+export function isSourceName(name: string): boolean {
+  return SOURCE_EXT.test(name);
+}
+
+export function isArchiveName(name: string): boolean {
+  return ARCHIVE_EXT.test(name);
+}
+
+/*
+ * Paths inside a folder or an archive that must never become source files.
+ *
+ * A zip made by the macOS Finder carries a parallel `__MACOSX/` tree of
+ * AppleDouble stubs, and `__MACOSX/._paper.pdf` ends in `.pdf` — so a plain
+ * extension test admitted a 4 KB blob of resource-fork metadata to the corpus,
+ * where it was read as an unreadable PDF and counted against the user. Zip
+ * directory entries (trailing slash, zero bytes) did the same.
+ */
+export function isJunkPath(path: string): boolean {
+  if (path.endsWith('/')) return true;
+  if (/(^|\/)__MACOSX(\/|$)/.test(path)) return true;
+  const name = path.split('/').pop() ?? path;
+  return name === '' || name.startsWith('.');
+}
+
+/** The entries of an archive or a walked folder that are worth keeping. */
+export function archiveEntriesToKeep(names: string[]): string[] {
+  return names.filter((name) => !isJunkPath(name) && isSourceName(name));
+}
+
+/*
+ * A paste anywhere on the page loads a draft — except into something the user
+ * is typing in. The guard used to exempt only `tagName === 'INPUT'`, so a
+ * paste into ANY textarea in the document was preventDefault()ed (the textarea
+ * read as broken) and silently replaced the already-loaded draft with the
+ * pasted text. The feedback widget in the footer is exactly that case: it
+ * mounts a real <dialog> containing a <textarea> into THIS document, not into
+ * an iframe, and it neither listens for paste nor stops propagation.
+ */
+export const EDITABLE_TARGET = 'input, textarea, select, [contenteditable], dialog';
+
+export function isEditableTarget(target: unknown): boolean {
+  const node = target as { closest?: (selector: string) => unknown } | null;
+  if (!node || typeof node.closest !== 'function') return false;
+  return node.closest(EDITABLE_TARGET) != null;
+}
+
+/*
+ * The two states of the online-identifier switch. They belong next to the
+ * markup that swaps them rather than in content.ts, because they are a readout
+ * of a control rather than a claim the tool makes about itself; the claim
+ * itself (what is sent, and what is never sent) is the static sentence beside
+ * them and is not toggled.
+ */
+export const ONLINE_STATE_OFF = 'Off — quote checking is entirely offline, and nothing leaves this tab.';
+export const ONLINE_STATE_ON = 'On — the identifiers in your draft will be sent when you run the check.';
 
 export const SHELL = `
 <header class="site-header">
@@ -62,23 +153,38 @@ export const SHELL = `
     <button type="button" class="link-button" data-modal="privacy">What that does and does not cover</button>
   </p>
 
+  <!-- The zones are plain containers. They used to be
+       a div carrying role=button plus an aria-label, wrapping the heading,
+       the format hints and the ✓ file list — and role="button" carries ARIA's
+       children-presentational rule, so WebKit pruned that entire subtree from
+       the accessibility tree and the author-supplied aria-label overrode it.
+       A VoiceOver user heard an identical announcement before and after
+       dropping a file, and the list of what was accepted did not exist for
+       them. The real control is now the button inside each zone; the
+       card stays clickable and droppable as a convenience on top of it. -->
   <section class="intake" id="intake">
-    <div class="drop" id="drop-draft" tabindex="0" role="button" aria-label="Add your draft">
-      <span class="drop-step">1</span>
+    <div class="drop" id="drop-draft">
+      <span class="drop-step" aria-hidden="true">1</span>
       <h2>Your draft</h2>
-      <p class="drop-hint">Drag it here, tap to choose, or paste it with <kbd>⌘V</kbd></p>
+      <p class="drop-hint">Drag it here, or paste it with <kbd>⌘V</kbd></p>
       <p class="drop-formats">.md · .txt · .docx</p>
+      <p class="drop-pick"><button type="button" class="drop-choose" id="pick-draft">Choose a draft…</button></p>
       <ul class="file-list" id="draft-list"></ul>
       <input type="file" id="draft-input" accept=".md,.markdown,.txt,.text,.docx" hidden>
     </div>
 
-    <div class="drop" id="drop-sources" tabindex="0" role="button" aria-label="Add your sources">
-      <span class="drop-step">2</span>
+    <div class="drop" id="drop-sources">
+      <span class="drop-step" aria-hidden="true">2</span>
       <h2>The sources you hold</h2>
-      <p class="drop-hint">Drag the whole folder of them here, or tap to choose</p>
-      <p class="drop-formats">.pdf · .docx · .epub · .txt · .md · .html</p>
+      <p class="drop-hint">Drag the whole folder of them here — a .zip of it works too</p>
+      <p class="drop-formats">.pdf · .docx · .epub · .txt · .md · .html · .zip</p>
+      <p class="drop-pick">
+        <button type="button" class="drop-choose" id="pick-sources">Choose files…</button>
+        <button type="button" class="drop-choose" id="pick-source-folder" hidden>Choose a folder…</button>
+      </p>
       <ul class="file-list" id="source-list"></ul>
-      <input type="file" id="source-input" accept=".pdf,.docx,.epub,.txt,.text,.md,.markdown,.html,.htm" multiple hidden>
+      <input type="file" id="source-input" accept=".pdf,.docx,.epub,.txt,.text,.md,.markdown,.html,.htm,.zip" multiple hidden>
+      <input type="file" id="source-folder-input" multiple hidden>
     </div>
   </section>
 
@@ -89,17 +195,34 @@ export const SHELL = `
       <input type="checkbox" id="online">
       <span>
         <strong>Check identifiers online</strong>
-        <small>Off. Quote checking is entirely offline. Turning this on sends <em>only</em> the DOIs, PMIDs and arXiv ids from your draft — never the quotations, never the draft text, never any part of your source files — to five public registries, so I can check that each identifier points at the work you say it does.</small>
+        <!-- This sentence is a readout of the switch, not a fixed assertion: it
+             used to begin with a hardcoded "Off." that stayed there after the
+             box was ticked, so the control contradicted itself. -->
+        <small id="online-state">${ONLINE_STATE_OFF}</small>
+        <!-- FOUR registries, not five. api.semanticscholar.org was named here,
+             in the CSP, in the privacy modal and in the README, but no code
+             path ever contacted it. A privacy control that overstates where
+             data goes is as wrong as one that understates it. -->
+        <small>Ticking it sends <em>only</em> the DOIs, PMIDs and arXiv ids from your draft — never the quotations, never the draft text, never any part of your source files — to four public registries, so I can check that each identifier points at the work you say it does.</small>
       </span>
     </label>
   </div>
 
+  <!-- The single announcement channel. Before this existed the only aria-live
+       in the codebase was inside the event drawer, which is created hidden —
+       a display:none subtree is not in the accessibility tree, so nothing that
+       happened on this page was ever announced. Written at milestones only:
+       per-page progress would flood a screen reader with hundreds of lines. -->
+  <p class="sr-only" id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+
   <div class="progress" id="progress" hidden>
-    <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+    <div class="progress-bar" id="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="progress-label">
+      <div class="progress-fill" id="progress-fill"></div>
+    </div>
     <p class="progress-label" id="progress-label">Reading…</p>
   </div>
 
-  <p class="error" id="error" hidden></p>
+  <p class="error" id="error" role="alert" hidden></p>
 
   <section id="results" hidden></section>
 </main>
@@ -114,29 +237,25 @@ export const SHELL = `
 export function renderPreflight(sources: ExtractedSource[]): string {
   const rows = sources
     .map((source) => {
-      const imagePages = source.pages.filter((p) => p.imageOnly).map((p) => p.sheet);
-      const notes: string[] = [];
-      if (source.error) notes.push(`<span class="bad">${escapeHtml(source.error)}</span>`);
-      else if (source.unsearchable) notes.push(`<span class="bad">${UNSEARCHABLE_NOTE}</span>`);
-      else {
-        notes.push(escapeHtml(source.pageNote));
-        if (imagePages.length > 0) {
-          notes.push(
-            `<span class="warn">${escapeHtml(
-              imagePages.length === 1
-                ? IMAGE_PAGE_NOTE(imagePages[0])
-                : `Pages ${imagePages.slice(0, 6).join(', ')}${imagePages.length > 6 ? '…' : ''} have no text layer. If your quotation is on one of them, I would not find it.`,
-            )}</span>`,
-          );
+      /*
+       * The lines themselves come from content.ts's sourceNoteLines(), which
+       * the exported HTML report also uses. They used to be assembled twice —
+       * and the report's copy quietly said less, so a PDF with eight scanned
+       * sheets read in the forwarded artefact as though every page had been
+       * searched. This function now only decides how each line is PAINTED.
+       */
+      const lines = sourceNoteLines(source);
+      const notes = lines.map((line, index) => {
+        // Line 0 is the whole story when the file could not be read at all.
+        if (index === 0 && (source.error || source.unsearchable)) {
+          return `<span class="bad">${escapeHtml(line)}</span>`;
         }
-        if (source.runningLinesDropped > 0) {
-          notes.push(
-            `<span class="quiet">${source.runningLinesDropped} repeating running-head or footer line${
-              source.runningLinesDropped === 1 ? '' : 's'
-            } removed before matching.</span>`,
-          );
-        }
-      }
+        // Pages with no text layer are the one thing here that changes what a
+        // NOT FOUND means, so they are the only warn-coloured line.
+        if (/no text layer/.test(line)) return `<span class="warn">${escapeHtml(line)}</span>`;
+        if (/removed before matching\.$/.test(line)) return `<span class="quiet">${escapeHtml(line)}</span>`;
+        return escapeHtml(line);
+      });
       return `<tr>
         <td class="file">${escapeHtml(source.name)}<span class="quiet"> · ${formatBytes(source.bytes)}</span></td>
         <td class="num">${source.pages.length}</td>
@@ -188,16 +307,65 @@ function renderWhere(result: QuoteResult, source: ExtractedSource | null): strin
   return bits.join(' · ');
 }
 
-export function renderResults(
-  quotes: DraftQuote[],
-  results: QuoteResult[],
-  sources: ExtractedSource[],
-  identifiers: IdentifierResult[],
-): string {
-  const byId = new Map(sources.map((s) => [s.id, s]));
+/*
+ * The tally and the cards are rendered separately from the frame around them
+ * because moving the near-match slider re-classifies everything. The whole
+ * results panel used to be re-written with one innerHTML assignment, which
+ * destroyed the live <input type="range"> the user was still dragging: focus
+ * fell to <body> after a single arrow key, and the following scrollIntoView
+ * threw the control 358px below the fold. Only these two blocks change when
+ * the boundary moves, so only these two are replaced.
+ */
+export function renderTally(results: QuoteResult[]): string {
   const verified = results.filter((r) => r.cls === 'exact' || r.cls === 'exact-ellipsis').length;
   const attention = results.filter((r) => ['near', 'altered', 'elsewhere', 'not-found'].includes(r.cls)).length;
   const unchecked = results.filter((r) => r.cls === 'not-checked' || r.cls === 'unreadable').length;
+  return `
+      <div><b>${results.length}</b><span>quotations checked</span></div>
+      <div><b class="good">${verified}</b><span>verified</span></div>
+      <div><b class="bad">${attention}</b><span>need attention</span></div>
+      <div><b class="quiet">${unchecked}</b><span>not checked</span></div>`;
+}
+
+type Searched = QuoteResult['searched'][number];
+
+/**
+ * How one file is described in the NOT FOUND card's "What I searched" list.
+ *
+ * There are two ways a file can be unsearchable and they need different words.
+ * This used to say "no text layer, not searched" about both, which is a false
+ * description of a file that never opened — its text layer is unknown, not
+ * absent — and it pointed the reader at OCR when the real answer was a
+ * password. The `error` carries the reason the file would not open.
+ */
+export function searchedLine(s: Searched): string {
+  if (s.error) return `could not be opened, so not searched — ${s.error}`;
+  if (s.unsearchable) return 'no text layer, not searched';
+  return `${s.chars.toLocaleString()} characters`;
+}
+
+/**
+ * What to suggest when every source that could hold this quotation was
+ * unreadable. Advising OCR on an encrypted or corrupt file sends its owner off
+ * to fix something that is not broken, so the advice follows the actual reason.
+ */
+export function unreadableAdvice(searched: Searched[]): string {
+  const blocked = searched.filter((s) => s.unsearchable);
+  const unopened = blocked.some((s) => s.error);
+  const scanned = blocked.some((s) => !s.error);
+  if (unopened && scanned) {
+    return 'Unlock or repair the file I could not open, give me a text version of the scan — or run it through OCR — and I can answer.';
+  }
+  if (unopened) return 'Unlock or repair that file, or give me a copy I can open, and I can answer.';
+  return 'Give me a text version of that file, or run it through OCR, and I can answer.';
+}
+
+export function renderCards(
+  quotes: DraftQuote[],
+  results: QuoteResult[],
+  sources: ExtractedSource[],
+): string {
+  const byId = new Map(sources.map((s) => [s.id, s]));
 
   const order: Record<string, number> = {
     'not-found': 0, altered: 1, elsewhere: 2, near: 3, unreadable: 4, 'exact-ellipsis': 5, exact: 6, 'not-checked': 7,
@@ -237,16 +405,17 @@ export function renderResults(
         ${result.diff.some((d) => d.kind !== 'same') ? `<div class="diff">${renderDiff(result)}</div>` : ''}
         ${
           result.cls === 'unreadable'
-            ? `<p class="caveat">${escapeHtml(result.skipped ?? '')}. Give me a text version of that file, or run it through OCR, and I can answer.</p>`
+            ? `<p class="caveat">${escapeHtml(result.skipped ?? '')}. ${escapeHtml(unreadableAdvice(result.searched))}</p>`
             : ''
         }
         ${
           result.cls === 'not-found'
-            ? `<p class="caveat">${escapeHtml(NOT_FOUND_CAVEAT)}</p>
+            ? `${result.blindPages ? `<p class="caveat warn">${escapeHtml(result.blindPages)}</p>` : ''}
+               <p class="caveat">${escapeHtml(NOT_FOUND_CAVEAT)}</p>
                <details><summary>What I searched</summary><ul class="searched">${result.searched
                  .map(
                    (s) =>
-                     `<li>${escapeHtml(s.name)} — ${s.unsearchable ? 'no text layer, not searched' : `${s.chars.toLocaleString()} characters`}</li>`,
+                     `<li>${escapeHtml(s.name)} — ${escapeHtml(searchedLine(s))}</li>`,
                  )
                  .join('')}</ul></details>`
             : ''
@@ -257,21 +426,53 @@ export function renderResults(
     })
     .join('');
 
+  return cards;
+}
+
+export function renderResults(
+  quotes: DraftQuote[],
+  results: QuoteResult[],
+  sources: ExtractedSource[],
+  identifiers: IdentifierResult[],
+): string {
+  /*
+   * A verdict that is a fact about the network is not painted like a verdict
+   * about the user's citation. The ternary here used to send everything that
+   * was not `match` or `unresolvable` to v-near (amber), which put "I could
+   * not reach a registry" in the same visual register as "the title differs" —
+   * and unresolvable's red is the register of a fabricated quotation. Anything
+   * in IDENTIFIER_INCONCLUSIVE is neutral grey, because nothing was measured.
+   */
+  const verdictClass = (verdict: IdentifierResult['verdict']): string => {
+    if (verdict === 'match') return 'exact';
+    if (verdict === 'unresolvable') return 'not-found';
+    if (IDENTIFIER_INCONCLUSIVE.includes(verdict)) return 'not-checked';
+    return 'near';
+  };
+  const unreachable = identifiers.filter((r) => r.verdict === 'not-checked').length;
+
   const identifierBlock =
     identifiers.length === 0
       ? ''
       : `<div class="panel">
           <h2>Identifiers</h2>
-          <p class="caveat">I checked that each identifier resolves to a work with this title, author and year. I did not check whether the work says what you say it says.</p>
+          <p class="caveat">${escapeHtml(IDENTIFIER_TABLE_CAVEAT)}</p>
+          ${unreachable > 0 ? `<p class="caveat">${escapeHtml(IDENTIFIER_UNREACHABLE_CAVEAT(unreachable))}</p>` : ''}
           <div class="table-wrap"><table class="preflight"><thead><tr><th>Identifier</th><th>Verdict</th><th>Resolves to</th></tr></thead><tbody>
           ${identifiers
             .map(
               (r) => `<tr><td class="file">${escapeHtml(r.identifier.raw)}</td>
-                <td><span class="verdict v-${r.verdict === 'match' ? 'exact' : r.verdict === 'unresolvable' ? 'not-found' : 'near'}">${escapeHtml(
-                  r.verdict.replace(/-/g, ' '),
+                <td><span class="verdict v-${verdictClass(r.verdict)}">${escapeHtml(
+                  IDENTIFIER_VERDICT_LABELS[r.verdict],
                 )}</span></td>
-                <td class="note">${escapeHtml(r.resolvedTitle ?? '—')}${
-                  r.registry ? `<span class="quiet"> · ${escapeHtml(r.registry)}</span>` : ''
+                <td class="note">${
+                  r.verdict === 'not-checked'
+                    ? `<span class="quiet">${escapeHtml(IDENTIFIER_UNREACHABLE_NOTE)}</span>`
+                    : r.verdict === 'rate-limited'
+                      ? `<span class="quiet">${escapeHtml(IDENTIFIER_RATE_LIMITED_NOTE)}</span>`
+                      : `${escapeHtml(r.resolvedTitle ?? '—')}${
+                          r.registry ? `<span class="quiet"> · ${escapeHtml(r.registry)}</span>` : ''
+                        }`
                 }</td></tr>`,
             )
             .join('')}
@@ -279,12 +480,7 @@ export function renderResults(
         </div>`;
 
   return `
-    <div class="tally">
-      <div><b>${results.length}</b><span>quotations checked</span></div>
-      <div><b class="good">${verified}</b><span>verified</span></div>
-      <div><b class="bad">${attention}</b><span>need attention</span></div>
-      <div><b class="quiet">${unchecked}</b><span>not checked</span></div>
-    </div>
+    <div class="tally" id="tally">${renderTally(results)}</div>
     <p class="headline-note">${HEADLINE_NOTE}</p>
     <p class="caveat">${escapeHtml(EXACTNESS_CAVEAT)}</p>
 
@@ -299,11 +495,17 @@ export function renderResults(
       <label for="near">Where a near match becomes “substantially altered”</label>
       <input type="range" id="near" min="5" max="30" step="1" value="10">
       <output id="near-out">10%</output>
+      <!-- Re-checking reports itself here rather than in the page-level
+           progress bar: that bar sits above the results, so unhiding it pushed
+           the slider down while the thumb was still under the user's finger.
+           Not a live region — it ticks once per quotation, and #status
+           announces the outcome once when the re-check finishes. -->
+      <span class="tune-status" id="tune-status"></span>
       <p class="quiet">There is no ground truth for this boundary, so it is yours to set. The differences are always shown either way — read them rather than trusting the label. ${term(
         'n-gram',
       )} matching and ${term('semi-global alignment')} do not change; only where the line is drawn does.</p>
     </div>
 
     ${identifierBlock}
-    <div class="results-list">${cards}</div>`;
+    <div class="results-list" id="results-list">${renderCards(quotes, results, sources)}</div>`;
 }

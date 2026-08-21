@@ -13,7 +13,27 @@
  */
 
 import type { DraftQuote, ExtractedSource, IdentifierResult, QuoteResult } from '../types.ts';
-import { CLASS_LABELS, EXACTNESS_CAVEAT, NOT_FOUND_CAVEAT } from '../content.ts';
+import {
+  CLASS_LABELS,
+  EXACTNESS_CAVEAT,
+  IDENTIFIER_RATE_LIMITED_NOTE,
+  IDENTIFIER_TABLE_CAVEAT,
+  IDENTIFIER_UNREACHABLE_CAVEAT,
+  IDENTIFIER_UNREACHABLE_NOTE,
+  IDENTIFIER_VERDICT_LABELS,
+  NOT_FOUND_CAVEAT,
+  sourceNoteLines,
+} from '../content.ts';
+
+// Excel decides a CSV's encoding on double-click, and without a byte-order mark
+// it picks a legacy single-byte code page: every curly quotation mark, em dash
+// and accented author name arrives as mojibake. This file is full of all three
+// by construction — the NOT FOUND caveat alone carries an em dash, so even an
+// all-ASCII draft with no quotations exported corrupted. Every other reader
+// (Numbers, Sheets, LibreOffice, any text editor) sniffs UTF-8 and is unharmed
+// by the mark. Written as an escape because a literal U+FEFF is invisible in an
+// editor and in a diff, which is exactly how one gets deleted by accident.
+const UTF8_BOM = '\uFEFF';
 
 function csvCell(value: string | number | boolean | null): string {
   if (value === null) return '';
@@ -67,7 +87,7 @@ export function buildCsv(
   rows.push('');
   rows.push(csvCell(`# ${EXACTNESS_CAVEAT}`));
   rows.push(csvCell(`# ${NOT_FOUND_CAVEAT}`));
-  return rows.join('\r\n');
+  return UTF8_BOM + rows.join('\r\n');
 }
 
 function escapeHtml(text: string): string {
@@ -179,29 +199,53 @@ export function buildReport(input: ReportInput): string {
         }</td>
         <td>${escapeHtml(source?.name ?? '—')}<br><span class="q">${page}</span></td>
         <td class="q">${escapeHtml(quote?.text ?? '')}</td>
-        <td class="diff">${diff || (result.skipped ? escapeHtml(result.skipped) : '')}</td>
+        <td class="diff">${diff || (result.skipped ? escapeHtml(result.skipped) : '')}${
+          // The qualification travels with the verdict. This file is the thing a
+          // supervisor or a reviewer actually reads, so a NOT FOUND that rests
+          // on pages nobody could read must carry that fact here, not only on
+          // the screen the author saw.
+          result.blindPages ? `<br><strong>${escapeHtml(result.blindPages)}</strong>` : ''
+        }</td>
       </tr>`;
     })
     .join('\n');
 
+  // The bare enum member used to be printed here, so a run made on a train
+  // reported every genuine DOI in the bibliography as "unresolvable". Each row
+  // now says which of the two it is, and carries the reason with it.
   const identifierRows = input.identifiers
-    .map(
-      (r) => `<tr>
+    .map((r) => {
+      const note =
+        r.verdict === 'not-checked'
+          ? IDENTIFIER_UNREACHABLE_NOTE
+          : r.verdict === 'rate-limited'
+            ? IDENTIFIER_RATE_LIMITED_NOTE
+            : '';
+      return `<tr>
         <td>${escapeHtml(r.identifier.raw)}</td>
-        <td>${escapeHtml(r.verdict)}</td>
+        <td>${escapeHtml(IDENTIFIER_VERDICT_LABELS[r.verdict])}${
+          note ? `<br><span class="q">${escapeHtml(note)}</span>` : ''
+        }</td>
         <td class="q">${escapeHtml(r.resolvedTitle ?? '—')}</td>
         <td class="q">${escapeHtml(r.registry ?? '—')}</td>
-      </tr>`,
-    )
+      </tr>`;
+    })
     .join('\n');
 
+  const unreachedIdentifiers = input.identifiers.filter((r) => r.verdict === 'not-checked').length;
+
+  // Every note the screen shows about a file, in the file that travels. The
+  // report used to print `pageNote` alone, which dropped the per-page "no text
+  // layer" warning and replaced a real extraction error — an encrypted PDF, a
+  // corrupt file — with a blanket "no text layer", sending the reader to OCR
+  // instead of to the password.
   const preflight = sources
     .map(
       (s) => `<tr>
         <td>${escapeHtml(s.name)}</td>
         <td>${s.pages.length}</td>
         <td>${s.text.length.toLocaleString()}</td>
-        <td class="q">${s.unsearchable ? 'no text layer — not searched' : escapeHtml(s.pageNote)}</td>
+        <td class="q">${sourceNoteLines(s).map(escapeHtml).join('<br>')}</td>
       </tr>`,
     )
     .join('\n');
@@ -229,7 +273,7 @@ export function buildReport(input: ReportInput): string {
 
 <h2>What was read out of each file</h2>
 <div class="wrap"><table>
-<thead><tr><th>File</th><th>Pages</th><th>Characters</th><th>Page numbering</th></tr></thead>
+<thead><tr><th>File</th><th>Pages</th><th>Characters</th><th>What I can tell you about it</th></tr></thead>
 <tbody>${preflight}</tbody></table></div>
 
 <h2>Every quotation</h2>
@@ -240,7 +284,11 @@ export function buildReport(input: ReportInput): string {
 ${
   input.identifiers.length > 0
     ? `<h2>Identifiers</h2>
-<p class="caveat">I checked that each identifier resolves to a work with this title, author and year. I did not check whether the work says what you say it says.</p>
+<p class="caveat">${escapeHtml(IDENTIFIER_TABLE_CAVEAT)}</p>${
+        unreachedIdentifiers > 0
+          ? `\n<p class="caveat">${escapeHtml(IDENTIFIER_UNREACHABLE_CAVEAT(unreachedIdentifiers))}</p>`
+          : ''
+      }
 <div class="wrap"><table>
 <thead><tr><th>Identifier</th><th>Verdict</th><th>Resolved title</th><th>Registry</th></tr></thead>
 <tbody>${identifierRows}</tbody></table></div>`
