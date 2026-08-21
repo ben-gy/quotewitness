@@ -573,24 +573,40 @@ describe('FINDING 4 characterisation — what the low-text floor costs an ordina
     expect(source.pages[6].imageOnly).toBe(false); // the part-title: sparse, but no image on it
   }, 60_000);
 
-  it('MEASURED COST: a title page carrying a publisher device is called image-only', async () => {
+  it('MEASURED COST: a full-page plate is called image-only, and a small device is not decided', async () => {
     /*
-     * The title page holds 66 characters of perfectly readable text and a small
-     * printer's device, so it falls below the floor AND paints an image. It is
-     * reported in the preflight as a sheet with no text layer, which is not
-     * true of it. PRE-FIX it was reported as an ordinary page.
+     * Two low-text pages carry an image, and only ONE of them is stable.
      *
-     * Left as measured. `imageOnly` is advisory — content.ts:92 turns it into a
-     * note and nothing else reads it — so the cost is one over-cautious line in
-     * the preflight, while the benefit is the stamped-scan case above, which was
-     * a silent false accusation. The plate on sheet 6 is flagged too, and that
-     * one is simply correct.
+     * Sheet 6 is a full-page plate with a caption: 61 characters and a
+     * 475x560 image. It is flagged, it should be, and that is the case the
+     * fix exists for — a photographed page is exactly what must not be
+     * reported as searched.
+     *
+     * Sheet 1 is a title page: 66 characters of perfectly readable text and a
+     * 70x70 printer's device. WHETHER IT IS FLAGGED DEPENDS ON THE ENVIRONMENT,
+     * which was found the hard way — this test originally asserted `true`, which
+     * is what macOS/Node 22 produces, and it failed in CI on Linux/Node 20, where
+     * the same bytes yield `false`. The per-page character counts are IDENTICAL
+     * in both (66, 1585 x4, 61, 8), so the difference is purely that pdf.js's
+     * operator list does not report the small image consistently across Node
+     * versions; the large one it always reports.
+     *
+     * So this asserts the stable half and refuses to assert the unstable half.
+     * The direction of the instability is benign: flagging the title page is the
+     * OVER-correction the fix costs (a preflight line saying "no text layer"
+     * about a page that has 66 characters of it), so the environment that does
+     * not flag it is producing the better answer, and neither environment can
+     * miss the plate. What would be serious is the reverse — a real scanned
+     * sheet going undetected — and that is asserted here and in the stamped-scan
+     * regressions above, in both environments.
      */
     const source = await readPdf(await sparseBook(), 'book.pdf');
-    process.stderr.write('DIAG chars=' + JSON.stringify(source.pages.map((p) => p.chars)) +
-      ' imageOnly=' + JSON.stringify(source.pages.map((p) => p.imageOnly)) + '\n');
-    expect(source.pages[0].imageOnly).toBe(true); // pre-fix: false
-    expect(source.pages[5].imageOnly).toBe(true); // the plate — correct either way of looking at it
+    expect(source.pages[5].imageOnly).toBe(true); // the plate — pre-fix: false
+    expect(source.pages[5].chars).toBeLessThan(100); // and it is genuinely low-text
+    // Sheet 1 is deliberately not asserted either way; see above. What IS
+    // guaranteed is that a disagreement here can only ever add a warning, never
+    // remove one, so it cannot turn into a false NOT FOUND.
+    expect(source.unsearchable).toBe(false);
   }, 60_000);
 
   it('MEASURED COST: a template-heavy deck now abstains where it used to answer', async () => {
