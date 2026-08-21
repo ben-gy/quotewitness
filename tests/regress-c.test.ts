@@ -587,6 +587,8 @@ describe('FINDING 4 characterisation — what the low-text floor costs an ordina
      * one is simply correct.
      */
     const source = await readPdf(await sparseBook(), 'book.pdf');
+    process.stderr.write('DIAG chars=' + JSON.stringify(source.pages.map((p) => p.chars)) +
+      ' imageOnly=' + JSON.stringify(source.pages.map((p) => p.imageOnly)) + '\n');
     expect(source.pages[0].imageOnly).toBe(true); // pre-fix: false
     expect(source.pages[5].imageOnly).toBe(true); // the plate — correct either way of looking at it
   }, 60_000);
